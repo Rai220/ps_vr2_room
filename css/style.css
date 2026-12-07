@@ -32,6 +32,17 @@ html, body {
 #gl.dragging { cursor: grabbing; }
 #gl.pointing { cursor: pointer; }
 
+/* Receive ordinary desktop input even if WebXR redirects the WebGL canvas to the headset. */
+#xr-mouse-surface {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  outline: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+body.yt-capture #xr-mouse-surface { z-index: 51; }
+
 button, input { font: inherit; color: inherit; }
 
 button {

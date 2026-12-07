@@ -1,7 +1,6 @@
-// Pointer input: the mouse in desktop preview, laser rays from the controllers in VR.
-// Both drive the same Panel pointer API. Also: grabbing things (grip in VR, mouse
-// press on the desktop), the walking stick and gamepad shortcuts.
+// Physical mouse and tracked controllers share the same panel and object interactions.
 import * as THREE from 'three';
+import { XRMousePointer } from './xr-mouse.js';
 
 const RAY_LENGTH = 6;
 const _m = new THREE.Matrix4();
@@ -21,7 +20,7 @@ function grabRoot(obj) {
 
 export class Input {
   /** `rig` is the group that carries the camera and the controllers around the room. */
-  constructor({ renderer, camera, scene, rig, canvas }) {
+  constructor({ renderer, camera, scene, rig, canvas, xrMouseSurface }) {
     this.renderer = renderer;
     this.camera = camera;
     this.scene = scene;
@@ -52,7 +51,21 @@ export class Input {
     this._mousePanel = null;
     this._mouseHeld = null;
     this._hoverPanel = null;
-    this._bindMouse();
+    this._mousePointerId = null;
+    this.xrMouse = new XRMousePointer(scene, rig, camera, renderer.xr);
+    // Some runtimes promote the WebGL canvas above the page, others leave the desktop surface on top.
+    this._bindMouse(canvas);
+    this._bindMouse(xrMouseSurface);
+    renderer.xr.addEventListener('sessionstart', () => {
+      this.clearMouse();
+      xrMouseSurface.hidden = false;
+      xrMouseSurface.focus({ preventScroll: true });
+    });
+    renderer.xr.addEventListener('sessionend', () => {
+      this.clearMouse();
+      xrMouseSurface.hidden = true;
+    });
+    window.addEventListener('blur', () => this.clearMouse());
     this.applyLook();
   }
 
@@ -150,7 +163,8 @@ export class Input {
   }
 
   _press(s) {
-    if (!s.source) return;
+    if (!s.source || this._mousePointerId !== null) return;
+    this.xrMouse.hide();
     if (s.grabbed) {
       s.grabbed.userData.onUse?.(); // e.g. the TV remote
       return;
@@ -199,6 +213,8 @@ export class Input {
   }
 
   clearMouse() {
+    this._mousePointerId = null;
+    this.xrMouse.hide();
     if (this._mousePanel) {
       this._mousePanel.pointerUp(null, null);
       this._mousePanel = null;
@@ -237,7 +253,8 @@ export class Input {
     if (!this.roomInput || !s.source || s.grabbed) return;
     let root = this._near(s) ?? grabRoot(this._aim(s)?.object);
     // one thing cannot be in two hands
-    if (!root || this.controllers.some((k) => k.grabbed === root)) return;
+    if (!root || root === this._mouseHeld || this.controllers.some((k) => k.grabbed === root)) return;
+    this.xrMouse.hide();
     this._take(root, s.c, false);
     s.grabbed = root;
   }
@@ -289,14 +306,16 @@ export class Input {
       for (const s of this.controllers) s.cursor.visible = false;
       return;
     }
+    const mouseActive = this.roomInput && !this.controllers.some((s) => s.pressPanel) &&
+      (this._mousePointerId !== null || performance.now() < this.xrMouse.activeUntil);
     let hover = null;
     for (const s of this.controllers) {
       if (!s.source) continue;
       const hit = s.grabbed ? null : this._aim(s);
-      const isPrimary = s.index === this.primary;
+      const isPrimary = !mouseActive && s.index === this.primary;
       s.ray.scale.z = hit ? hit.distance : RAY_LENGTH;
       s.ray.material.opacity = isPrimary ? 0.8 : 0.25;
-      s.ray.visible = this.roomInput && !s.grabbed;
+      s.ray.visible = this.roomInput && !mouseActive && !s.grabbed;
       s.cursor.visible = !!hit && isPrimary;
       if (s.cursor.visible) {
         s.cursor.position.copy(hit.point);
@@ -314,47 +333,79 @@ export class Input {
       }
       this._pollGamepad(s, now);
     }
+    if (mouseActive) {
+      this.xrMouse.aim(this.raycaster.ray);
+      const hit = this._mouseHeld ? null : this._cast();
+      this.xrMouse.display(this.raycaster.ray, hit);
+      const p = Input._panelPoint(hit);
+      if (p && (!this._mousePanel || this._mousePanel === p.panel)) {
+        p.panel.pointerMove(p.x, p.y);
+        hover = p.panel;
+      }
+    } else {
+      this.xrMouse.cursor.visible = false;
+    }
     if (this._hoverPanel && this._hoverPanel !== hover) this._hoverPanel.pointerLeave();
     this._hoverPanel = hover;
   }
 
-  // ---------- mouse (desktop preview) ----------
+  // ---------- physical mouse ----------
 
-  _mouseHit(e) {
-    const r = this.canvas.getBoundingClientRect();
-    _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    this.raycaster.setFromCamera(_ndc, this.camera);
+  _mouseHit(e, el, inVR) {
+    if (inVR) {
+      this.xrMouse.point(e);
+      this.xrMouse.aim(this.raycaster.ray);
+    } else {
+      const r = el.getBoundingClientRect();
+      _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+      this.raycaster.setFromCamera(_ndc, this.camera);
+    }
     this._mouseCast = this._cast();
     return Input._panelPoint(this._mouseCast);
   }
 
-  _bindMouse() {
-    const el = this.canvas;
+  _bindMouse(el) {
+    const accepts = (e) => this.presenting ? e.pointerType === 'mouse' : el === this.canvas;
+    let nextWheel = 0;
 
     el.addEventListener('pointerdown', (e) => {
-      if (this.presenting || e.button !== 0) return;
+      if (!accepts(e) || this._mousePointerId !== null) return;
+      const inVR = this.presenting;
+      if (inVR && (e.button === 1 || e.button === 2)) {
+        e.preventDefault();
+        this.onButton?.(e.button === 1 ? 'a' : 'b');
+        return;
+      }
+      if (e.button !== 0 || this.controllers.some((s) => s.pressPanel)) return;
       el.setPointerCapture(e.pointerId);
-      const p = this._mouseHit(e);
+      this._mousePointerId = e.pointerId;
+      const p = this._mouseHit(e, el, inVR);
       if (p) {
         p.panel.pointerMove(p.x, p.y);
         p.panel.pointerDown(p.x, p.y);
         this._mousePanel = p.panel;
-      } else {
+        return;
+      }
+      if (!inVR) {
         this._look = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
         el.classList.add('dragging');
-        // pressing on a thing picks it up; it is carried while the button is held
-        const root = grabRoot(this._mouseCast?.object);
-        if (root?.userData.onGrab) {
-          this._take(root, this.camera, true);
-          this._mouseHeld = root;
-        } else {
-          this.onIdleTrigger?.();
-        }
+      }
+      const root = grabRoot(this._mouseCast?.object);
+      if (root?.userData.onGrab && !this.controllers.some((s) => s.grabbed === root)) {
+        this._take(root, inVR ? this.xrMouse.grip : this.camera, !inVR);
+        this._mouseHeld = root;
+      } else {
+        this.onIdleTrigger?.();
       }
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (this.presenting) return;
+      if (!accepts(e) || this.controllers.some((s) => s.pressPanel)) return;
+      if (this.presenting) {
+        // Hover and held objects are updated on XR frames, including when only the head moves.
+        this.xrMouse.point(e);
+        return;
+      }
       if (this._look) {
         const k = (this.camera.fov / 70) * 0.0026;
         this.yaw = this._look.yaw + (e.clientX - this._look.x) * k;
@@ -362,9 +413,9 @@ export class Input {
         this.applyLook();
         return;
       }
-      const p = this._mouseHit(e);
+      const p = this._mouseHit(e, el, false);
       if (this._mousePanel) {
-        if (p && p.panel === this._mousePanel) p.panel.pointerMove(p.x, p.y);
+        if (p?.panel === this._mousePanel) p.panel.pointerMove(p.x, p.y);
         return;
       }
       const over = p ? p.panel.pointerMove(p.x, p.y) : false;
@@ -373,13 +424,18 @@ export class Input {
       el.classList.toggle('pointing', over);
     });
 
-    const end = (e) => {
+    el.addEventListener('pointerup', (e) => {
+      if (!accepts(e) || e.button !== 0 || e.pointerId !== this._mousePointerId) return;
+      this._mousePointerId = null;
       if (this._mousePanel) {
         const panel = this._mousePanel;
         this._mousePanel = null;
-        const p = e.type === 'pointerup' ? this._mouseHit(e) : null;
-        if (p && p.panel === panel) panel.pointerUp(p.x, p.y);
-        else panel.pointerUp(null, null);
+        const p = this._mouseHit(e, el, this.presenting);
+        if (p?.panel === panel) {
+          // Consume the last position even when the up and move fell between two XR frames.
+          panel.pointerMove(p.x, p.y);
+          panel.pointerUp(p.x, p.y);
+        } else panel.pointerUp(null, null);
       }
       if (this._mouseHeld) {
         this._putBack(this._mouseHeld);
@@ -387,26 +443,36 @@ export class Input {
       }
       this._look = null;
       el.classList.remove('dragging');
+    });
+    const cancel = (e) => {
+      if (e.pointerId === this._mousePointerId) this.clearMouse();
     };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-
-    el.addEventListener('pointerleave', () => {
-      if (this._mousePanel) return;
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('lostpointercapture', cancel);
+    el.addEventListener('pointerleave', (e) => {
+      if (!accepts(e) || this._mousePointerId !== null) return;
+      if (this.presenting) this.xrMouse.hide();
       this._hoverPanel?.pointerLeave();
       this._hoverPanel = null;
       el.classList.remove('pointing');
     });
 
-    el.addEventListener(
-      'wheel',
-      (e) => {
-        if (this.presenting) return;
-        e.preventDefault();
+    const preventAuxiliary = (e) => { if (this.presenting) e.preventDefault(); };
+    el.addEventListener('contextmenu', preventAuxiliary);
+    el.addEventListener('auxclick', preventAuxiliary);
+    el.addEventListener('wheel', (e) => {
+      if (!this.presenting && el !== this.canvas) return;
+      e.preventDefault();
+      if (this.presenting) {
+        const now = performance.now();
+        if (e.deltaY && now >= nextWheel) {
+          this.onStick?.(e.deltaY < 0 ? 'up' : 'down');
+          nextWheel = now + 90;
+        }
+      } else {
         this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + e.deltaY * 0.03, 25, 95);
         this.camera.updateProjectionMatrix();
-      },
-      { passive: false },
-    );
+      }
+    }, { passive: false });
   }
 }

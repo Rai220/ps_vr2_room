@@ -67,7 +67,9 @@ const tvLight = new THREE.PointLight(0xffffff, 0, 11, 1.6);
 tvLight.position.set(0, 0, 0.8);
 screen.group.add(tvLight);
 
-const input = new Input({ renderer, camera, scene, rig, canvas });
+const input = new Input({
+  renderer, camera, scene, rig, canvas, xrMouseSurface: document.getElementById('xr-mouse-surface'),
+});
 input.targets.push(panel.mesh, screen.group, env.living.props.group);
 input.reachable = env.living.props.props.map((p) => p.root);
 
@@ -223,9 +225,15 @@ const mirror = new MirrorApp(room);
 const photos = new PhotoApp(room);
 const settingsApp = new SettingsApp(room);
 const gameButton = document.getElementById('games-btn');
+let desktopLookBeforeRide;
 const games = new GamesApp(room, {
-  rig, camera,
+  rig, camera, setVolume,
   enter() {
+    if (!renderer.xr.isPresenting) {
+      desktopLookBeforeRide = { yaw: input.yaw, pitch: input.pitch };
+      input.yaw = input.pitch = 0;
+      input.applyLook();
+    }
     input.suspendRoomInput();
     recenterIn = 0;
     keys.clear();
@@ -233,6 +241,11 @@ const games = new GamesApp(room, {
     gameButton.textContent = 'В комнату';
   },
   leave() {
+    if (desktopLookBeforeRide) {
+      Object.assign(input, desktopLookBeforeRide);
+      if (!renderer.xr.isPresenting) input.applyLook();
+      desktopLookBeforeRide = null;
+    }
     document.body.classList.remove('on-coaster');
     input.roomInput = true;
     gameButton.textContent = 'Игры';
@@ -283,12 +296,8 @@ function keepInside() {
 }
 
 function walk(dt) {
-  let mx = input.move.x;
-  let my = input.move.y;
-  if (!renderer.xr.isPresenting) {
-    mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    my = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-  }
+  let mx = input.move.x + Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+  let my = input.move.y + Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
   if (!mx && !my) return;
   camera.getWorldDirection(_fwd);
   _fwd.y = 0;
@@ -469,7 +478,10 @@ input.onButton = (name) => {
   else if (name === 'b') togglePanel();
 };
 input.onStick = (dir) => {
-  if (games.playing) return;
+  if (games.playing) {
+    if (dir === 'up' || dir === 'down') setVolume(room.settings.volume + (dir === 'up' ? 0.05 : -0.05));
+    return;
+  }
   if (dir === 'left') turn(SNAP_TURN);
   else if (dir === 'right') turn(-SNAP_TURN);
   else setVolume(room.settings.volume + (dir === 'up' ? 0.05 : -0.05));
@@ -484,8 +496,9 @@ window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') games.stop();
       if (e.code === 'KeyP') games.pause();
       if (e.code === 'Space') games.ride.collect();
+      if (e.code === 'ArrowUp' || e.code === 'ArrowDown') setVolume(room.settings.volume + (e.code === 'ArrowUp' ? 0.05 : -0.05));
     }
-    if (e.code === 'Space') e.preventDefault();
+    if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     return;
   }
   keys.add(e.code);
@@ -610,7 +623,6 @@ vrBtn.addEventListener('click', async () => {
 
 renderer.xr.addEventListener('sessionstart', () => {
   games.stop();
-  input.clearMouse();
   camera.layers.disable(1); // each eye now gets its own layer from the XR cameras
   recenterIn = 10; // wait for real head poses
   vrBtn.textContent = 'Выйти из VR';
