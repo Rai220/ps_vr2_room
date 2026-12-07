@@ -6,6 +6,12 @@
 <title>PS VR2 Room</title>
 <meta name="description" content="VR-комната для PlayStation VR2 на ПК: YouTube, видеоплеер, экран компьютера и панорамы на большом виртуальном экране.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1020'/%3E%3Cpath d='M12 9v14l12-7z' fill='%236ea8ff'/%3E%3C/svg%3E">
+<script>
+  // WebXR, screen capture and the clipboard only work on a secure page.
+  if (location.protocol === 'http:' && !/^(localhost$|127\.|\[::1\]$)/.test(location.hostname)) {
+    location.replace(location.href.replace(/^http:/, 'https:'));
+  }
+</script>
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
 </head>

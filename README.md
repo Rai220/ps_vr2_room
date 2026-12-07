@@ -3,7 +3,7 @@
 VR-комната для PlayStation VR2 на ПК: большой виртуальный экран и пульт с приложениями.
 Работает в браузере через WebXR, без установки.
 
-**Сайт:** https://rai220.github.io/ps_vr2_room/
+**Сайт:** https://krestnikov.org/ps_vr2_room/
 
 ## Приложения
 
