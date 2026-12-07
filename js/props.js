@@ -90,19 +90,26 @@ export class PropWorld {
     prop.holder = holder;
     prop.viaMouse = viaMouse;
     prop.heldVel.set(0, 0, 0);
-    prop.root.getWorldPosition(prop.prevWorld);
+    if (!viaMouse && holder) {
+      holder.updateMatrixWorld();
+      prop.prevWorld.copy(HAND_HOLD).applyMatrix4(holder.matrixWorld);
+    } else {
+      prop.root.getWorldPosition(prop.prevWorld);
+    }
   }
 
   release(prop) {
     if (prop.state !== 'held') return;
     prop.state = 'free';
     prop.restTime = 0;
-    prop.vel.copy(prop.heldVel);
     if (prop.viaMouse && prop.holder) {
       // no hand motion to inherit from: a gentle toss where the camera looks
+      prop.vel.set(0, 0, 0);
       prop.holder.getWorldDirection(_n);
       prop.vel.addScaledVector(_n, 2.6);
       prop.vel.y += 1.4;
+    } else {
+      prop.vel.copy(prop.heldVel);
     }
     prop.vel.clampLength(0, MAX_THROW);
     const speed = prop.vel.length();
@@ -125,16 +132,18 @@ export class PropWorld {
   }
 
   _held(p, dt) {
-    // slide into the hand, then follow it; remember how fast it is moving
+    // slide into the hand, then follow it; track the hand's velocity, not the pull-in lerp
     const k = Math.min(1, dt * 14);
     p.root.position.lerp(p.viaMouse ? MOUSE_HOLD : HAND_HOLD, k);
     if (!p.ball) p.root.quaternion.slerp(IDENTITY, Math.min(1, dt * 8));
-    p.root.getWorldPosition(_p);
-    if (dt > 0) {
-      _n.subVectors(_p, p.prevWorld).divideScalar(dt);
-      p.heldVel.lerp(_n, 0.35);
+    if (!p.viaMouse && p.holder) {
+      _p.copy(HAND_HOLD).applyMatrix4(p.holder.matrixWorld);
+      if (dt > 0) {
+        _n.subVectors(_p, p.prevWorld).divideScalar(dt);
+        p.heldVel.lerp(_n, 0.35);
+      }
+      p.prevWorld.copy(_p);
     }
-    p.prevWorld.copy(_p);
   }
 
   _hit(p, n) {

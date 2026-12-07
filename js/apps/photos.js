@@ -22,6 +22,7 @@ export class PhotoApp {
     this.room = room;
     this.items = DEMOS.map((d) => ({ ...d }));
     this.index = -1;
+    this._loadedIndex = -1;
     this.list = { page: 0 };
     this.texture = null;
     this.loader = new THREE.TextureLoader();
@@ -48,11 +49,15 @@ export class PhotoApp {
         tex.anisotropy = 8;
         this.texture?.dispose();
         this.texture = tex;
+        this._loadedIndex = i;
         this._present();
       },
       undefined,
       () => {
-        if (token === this._token) this.room.notify('Не удалось открыть изображение', 'warn');
+        if (token !== this._token) return;
+        this.index = this._loadedIndex;
+        this.room.notify('Не удалось открыть изображение', 'warn');
+        this.room.refresh();
       },
     );
   }
@@ -86,7 +91,7 @@ export class PhotoApp {
   }
 
   activate() {
-    if (this.texture && this.current) this._present();
+    if (this.texture && this.current && this.index === this._loadedIndex) this._present();
     else this.room.screen.clear();
   }
 

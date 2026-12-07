@@ -63,13 +63,15 @@ function woodTexture() {
         let y = -rand() * 500;
         while (y < h) {
           const len = 300 + rand() * 420;
-          // each plank is drawn twice so the tile wraps without a seam
+          const tone = tones[Math.floor(rand() * tones.length)];
+          const grains = Array.from({ length: 16 }, () => [rand() * plank, 1 + rand() * 2.5, 0.03 + rand() * 0.07]);
+          // each plank is drawn wrapped so the tile repeats without a seam
           for (const oy of [y, y - h, y + h]) {
-            ctx.fillStyle = tones[Math.floor(rand() * tones.length)];
+            ctx.fillStyle = tone;
             ctx.fillRect(x, oy, plank, len);
-            for (let k = 0; k < 16; k++) {
-              ctx.fillStyle = `rgba(40, 20, 8, ${0.03 + rand() * 0.07})`;
-              ctx.fillRect(x + rand() * plank, oy, 1 + rand() * 2.5, len);
+            for (const [gx, gw, ga] of grains) {
+              ctx.fillStyle = `rgba(40, 20, 8, ${ga})`;
+              ctx.fillRect(x + gx, oy, gw, len);
             }
             ctx.fillStyle = 'rgba(20, 10, 4, 0.5)';
             ctx.fillRect(x, oy, plank, 2);

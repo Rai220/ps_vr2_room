@@ -6,7 +6,7 @@ export function guessFormat(name) {
   const n = String(name).toLowerCase();
   let projection = 'flat';
   let stereo = 'mono';
-  if (/(^|[^a-z0-9])360(?!p)|equirect/.test(n)) projection = '360';
+  if (/(^|[^a-z0-9])360(?![0-9p])|equirect/.test(n)) projection = '360';
   if (/(^|[^a-z0-9])(vr)?180(?![0-9p])/.test(n)) projection = '180';
   if (/(^|[^a-z0-9])(sbs|hsbs|fsbs|lr|3dh)([^a-z0-9]|$)/.test(n)) stereo = 'sbs';
   if (/(^|[^a-z0-9])(tb|ou|htab|3dv)([^a-z0-9]|$)/.test(n)) stereo = 'tb';

@@ -8,6 +8,14 @@ import { listView } from './common.js';
 
 const HISTORY_MAX = 12;
 
+function parseStart(val) {
+  if (!val) return 0;
+  if (/^\d+s?$/i.test(val)) return parseInt(val, 10) || 0;
+  const m = val.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i);
+  if (!m) return 0;
+  return (parseInt(m[1], 10) || 0) * 3600 + (parseInt(m[2], 10) || 0) * 60 + (parseInt(m[3], 10) || 0);
+}
+
 /** Accepts watch / youtu.be / shorts / live / embed links, playlists and bare video ids. */
 export function parseYouTube(text) {
   text = String(text || '').trim();
@@ -31,7 +39,7 @@ export function parseYouTube(text) {
   if (id && !/^[\w-]{11}$/.test(id)) return null;
   const list = u.searchParams.get('list');
   if (!id && !list) return null;
-  const start = parseInt(u.searchParams.get('t') || u.searchParams.get('start') || '0', 10) || 0;
+  const start = parseStart(u.searchParams.get('t') || u.searchParams.get('start'));
   return { id, list, start };
 }
 
@@ -56,6 +64,7 @@ export class YouTubeApp {
 
     // tab capture → texture
     this.stream = null;
+    this._connecting = false;
     this.capVideo = document.createElement('video');
     this.capVideo.muted = true;
     this.capVideo.playsInline = true;
@@ -135,7 +144,7 @@ export class YouTubeApp {
       this.room.notify('Не удалось загрузить плеер YouTube — проверьте соединение', 'warn');
       return;
     }
-    if (target !== this.current) return;
+    if (target !== this.current || this.room.active !== this) return;
     // The IFrame API has no load call accepting both a video ID and a playlist ID.
     // Use the embed parameters for that combination, including on subsequent opens.
     if (this.player && (!this.ready || (target.id && target.list))) {
@@ -160,6 +169,7 @@ export class YouTubeApp {
             if (e.target !== this.player) return;
             this.ready = true;
             this.player.setVolume(Math.round(this.room.settings.volume * 100));
+            if (this.room.active !== this || this.minimized) this.player.pauseVideo();
             this.room.refresh();
           },
           onStateChange: (e) => e.target === this.player && this._onState(e.data),
@@ -213,10 +223,12 @@ export class YouTubeApp {
 
   async connect() {
     if (this.stream) return true;
+    if (this._connecting) return false;
     if (!this.canCapture) {
       this.room.notify('Этот браузер не умеет захватывать вкладку — нужен Chrome или Edge на компьютере', 'warn');
       return false;
     }
+    this._connecting = true;
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 60 } },
@@ -241,7 +253,9 @@ export class YouTubeApp {
         }
         this.stage.hidden = wasHidden;
       }
-      track.addEventListener('ended', () => this.disconnect());
+      track.addEventListener('ended', () => {
+        if (this.stream === stream) this.disconnect();
+      });
       this.stream = stream;
       this.capVideo.srcObject = stream;
       await this.capVideo.play().catch(() => {});
@@ -257,6 +271,7 @@ export class YouTubeApp {
       );
       return false;
     } finally {
+      this._connecting = false;
       this.room.refresh();
     }
   }
@@ -282,7 +297,7 @@ export class YouTubeApp {
   _present() {
     if (this.room.active !== this) return;
     const v = this.capVideo;
-    if (this.stream && this.room.presenting && this.current && v.videoWidth) {
+    if (this.stream && this.room.presenting && this.current && !this.minimized && v.videoWidth) {
       this.room.screen.setMedia(this.capTexture, v.videoWidth, v.videoHeight);
       this.room.setFormat({ projection: 'flat', stereo: 'mono' });
     } else {
@@ -296,6 +311,7 @@ export class YouTubeApp {
 
   activate() {
     this._layout();
+    if (this.current && !this.player && !this.minimized) this.open(this.current);
   }
 
   deactivate() {

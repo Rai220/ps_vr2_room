@@ -136,12 +136,14 @@ const room = {
     screen.curve = s.curve;
     screen.glowOn = s.glow;
     screen.rebuild();
-    const H = s.width / screen._aspect();
+    const H = screen.height;
     // Keep the bottom edge about 9° below eye level, but never push a huge screen up into the sky.
     const lift = Math.min(H / 2 - 0.158 * s.distance, H * 0.25);
     const y = eye + lift;
-    screen.group.position.set(0, y, -s.distance);
-    screen.group.rotation.set(0, 0, 0);
+    if (screen.group.parent === stage) {
+      screen.group.position.set(0, y, -s.distance);
+      screen.group.rotation.set(0, 0, 0);
+    }
     // The living room is fitted around the screen (leave headroom for 4:3 pictures).
     env.living.layout({
       screenW: s.width,
@@ -212,6 +214,8 @@ const room = {
     else video.addUrl(u.href);
   },
 };
+
+screen.onMediaChange = () => room.applyLayout();
 
 const video = new VideoApp(room);
 const youtube = new YouTubeApp(room);
@@ -350,7 +354,7 @@ function setVolume(v) {
 
 function seekBy(seconds) {
   const tr = room.active?.transport;
-  if (tr?.ready && Number.isFinite(tr.duration)) tr.seek(tr.time + seconds);
+  if (tr?.ready && Number.isFinite(tr.duration) && tr.duration > 0) tr.seek(tr.time + seconds);
 }
 
 // ---------- console panel ----------
@@ -433,7 +437,8 @@ panel.builder = (p) => {
 
     const sliding = p.drag?.id === 't:seek';
     const shown = sliding ? p.dragValue * dur : tr.time;
-    const label = !ready ? '' : seekable ? `${formatTime(shown)} / ${formatTime(dur)}` : 'Прямой эфир';
+    const live = ready && (dur === Infinity || (dur === 0 && tr.playing));
+    const label = !ready ? '' : seekable ? `${formatTime(shown)} / ${formatTime(dur)}` : live ? 'Прямой эфир' : '';
     p.text(label, M + 462, fy + 56, { size: 28, color: T.muted, maxW: 250 });
     p.slider('t:seek', M + 720, fy + 16, 350, 80, seekable ? tr.time / dur : 0, (v, final) => final && tr.seek(v * dur), { disabled: !seekable });
 
@@ -534,7 +539,8 @@ window.addEventListener('dragenter', (e) => {
   document.body.classList.add('dropping');
 });
 window.addEventListener('dragleave', () => {
-  if (--dragDepth <= 0) document.body.classList.remove('dropping');
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.body.classList.remove('dropping');
 });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
@@ -604,6 +610,7 @@ vrBtn.addEventListener('click', async () => {
 
 renderer.xr.addEventListener('sessionstart', () => {
   games.stop();
+  input.clearMouse();
   camera.layers.disable(1); // each eye now gets its own layer from the XR cameras
   recenterIn = 10; // wait for real head poses
   vrBtn.textContent = 'Выйти из VR';
@@ -647,11 +654,11 @@ let slowTick = 0;
 let dim = 1;
 
 renderer.setAnimationLoop((t) => {
-  const dt = Math.min(0.1, (t - last) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (t - last) / 1000));
   last = t;
 
   if (games.playing) {
-    if (games.ride.update(Math.max(0, dt))) games.stop(true);
+    if (games.ride.update(dt)) games.stop(true);
     else {
       games.ride.car.updateMatrixWorld(true);
       input.update(t);
@@ -683,7 +690,7 @@ renderer.setAnimationLoop((t) => {
   dim += ((watching ? 0.3 : 1) - dim) * Math.min(1, dt * 1.5);
   env.living.setDim(Math.round(dim * 50) / 50);
   tvLight.color.copy(screen.tint);
-  tvLight.intensity = env.inRoom ? 2.4 * screen.width * screen.height : 0;
+  tvLight.intensity = env.inRoom ? 2.4 * screen.displayWidth * screen.height : 0;
   if (panel.mesh.visible) panel.update();
   renderer.render(scene, camera);
 });

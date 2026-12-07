@@ -112,8 +112,10 @@ export class MediaScreen {
     this.distance = 3.4;
     this.curve = 0.5; // 0 = flat, 1 = radius equals distance
     this.glowOn = true;
+    this.displayWidth = this.width;
     this.height = this.width / IDLE_ASPECT;
     this.media = null; // { texture, w, h }
+    this.onMediaChange = null;
 
     this._idleCanvas = document.createElement('canvas');
     this._idleCanvas.width = 1920;
@@ -141,11 +143,13 @@ export class MediaScreen {
   setMedia(texture, w, h) {
     this.media = { texture, w: w || 16, h: h || 9 };
     this.rebuild();
+    this.onMediaChange?.();
   }
 
   clear() {
     this.media = null;
     this.rebuild();
+    this.onMediaChange?.();
   }
 
   setFormat({ projection, stereo, packing }) {
@@ -153,6 +157,14 @@ export class MediaScreen {
     if (stereo) this.stereo = stereo;
     if (packing) this.packing = packing;
     this.rebuild();
+    this.onMediaChange?.();
+  }
+
+  /** Effective flat screen dimensions, capping height for portrait media. */
+  _size() {
+    const aspect = this._aspect();
+    const h = Math.min(this.width / aspect, this.width * 0.75);
+    return { w: h * aspect, h };
   }
 
   /** Width/height of what one eye sees on the flat screen. */
@@ -182,15 +194,16 @@ export class MediaScreen {
       if (immersive) {
         g = domeGeometry(this.projection === '180');
       } else {
-        const H = this.width / this._aspect();
+        const { w: W, h: H } = this._size();
         const radius = this.curve > 0.02 ? this.distance / this.curve : 0;
-        g = sheetGeometry(this.width, H, radius);
+        g = sheetGeometry(W, H, radius);
+        this.displayWidth = W;
         this.height = H;
-        this.glow.scale.set(this.width * 2.1, H * 2.6, 1);
+        this.glow.scale.set(W * 2.1, H * 2.6, 1);
         this.glow.position.set(0, 0, -0.25);
         if (eye === 'L') {
           this.bezel.geometry.dispose();
-          this.bezel.geometry = sheetGeometry(this.width + 0.07, H + 0.07, radius);
+          this.bezel.geometry = sheetGeometry(W + 0.07, H + 0.07, radius);
           this.bezel.position.z = -0.012;
         }
       }

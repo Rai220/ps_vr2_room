@@ -151,8 +151,8 @@ export class Input {
 
   _press(s) {
     if (!s.source) return;
-    if (s.grabbed?.userData.onUse) {
-      s.grabbed.userData.onUse(); // e.g. the TV remote
+    if (s.grabbed) {
+      s.grabbed.userData.onUse?.(); // e.g. the TV remote
       return;
     }
     this.primary = s.index;
@@ -198,14 +198,28 @@ export class Input {
     return best;
   }
 
+  clearMouse() {
+    if (this._mousePanel) {
+      this._mousePanel.pointerUp(null, null);
+      this._mousePanel = null;
+    }
+    if (this._mouseHeld) {
+      this._putBack(this._mouseHeld);
+      this._mouseHeld = null;
+    }
+    this._hoverPanel?.pointerLeave();
+    this._hoverPanel = null;
+    this._look = null;
+    this.canvas.classList.remove('dragging', 'pointing');
+  }
+
   suspendRoomInput() {
     this.roomInput = false;
     for (const s of this.controllers) {
       this._cancel(s);
       this._drop(s);
     }
-    if (this._mouseHeld) this._putBack(this._mouseHeld);
-    this._mouseHeld = null;
+    this.clearMouse();
   }
 
   _take(root, holder, viaMouse) {
