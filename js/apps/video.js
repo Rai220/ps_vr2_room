@@ -88,7 +88,7 @@ export class VideoApp {
     const v = this.video;
     if (this.room.active !== this || !this.current || !v.videoWidth) return;
     this.room.screen.setMedia(this.texture, v.videoWidth, v.videoHeight);
-    this.room.setFormat({ projection: this.current.projection, stereo: this.current.stereo });
+    this.room.setFormat({ projection: this.current.projection, stereo: this.current.stereo, packing: this.current.packing ?? 'auto' });
   }
 
   play(i) {

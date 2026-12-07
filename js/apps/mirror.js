@@ -13,7 +13,7 @@ export class MirrorApp {
   constructor(room) {
     this.room = room;
     this.stream = null;
-    this.format = { projection: 'flat', stereo: 'mono' };
+    this.format = { projection: 'flat', stereo: 'mono', packing: 'auto' };
     this.label = '';
     const v = (this.video = document.createElement('video'));
     v.muted = true;

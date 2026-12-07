@@ -107,6 +107,7 @@ export class MediaScreen {
 
     this.projection = 'flat'; // 'flat' | '180' | '360'
     this.stereo = 'mono'; // 'mono' | 'sbs' | 'tb'
+    this.packing = 'auto';
     this.width = 4.2;
     this.distance = 3.4;
     this.curve = 0.5; // 0 = flat, 1 = radius equals distance
@@ -147,9 +148,10 @@ export class MediaScreen {
     this.rebuild();
   }
 
-  setFormat({ projection, stereo }) {
+  setFormat({ projection, stereo, packing }) {
     if (projection) this.projection = projection;
     if (stereo) this.stereo = stereo;
+    if (packing) this.packing = packing;
     this.rebuild();
   }
 
@@ -159,8 +161,11 @@ export class MediaScreen {
     const { w, h } = this.media;
     const full = w / h;
     // "Half" 3D packs each eye squeezed into a normal 16:9 frame; "full" doubles the frame.
-    if (this.stereo === 'sbs') return full / 2 < 1.2 ? full : full / 2;
-    if (this.stereo === 'tb') return full * 2 > 3.2 ? full : full * 2;
+    if (this.stereo === 'mono' || this.packing === 'half') return full;
+    const perEye = this.stereo === 'sbs' ? full / 2 : full * 2;
+    if (this.packing === 'full') return perEye;
+    // Auto assumes a conventional movie aspect. Ambiguous frames have a manual override.
+    if (this.stereo === 'sbs' ? full > 2.5 : full < 1.25) return perEye;
     return full;
   }
 

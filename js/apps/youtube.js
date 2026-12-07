@@ -135,6 +135,18 @@ export class YouTubeApp {
       this.room.notify('Не удалось загрузить плеер YouTube — проверьте соединение', 'warn');
       return;
     }
+    if (target !== this.current) return;
+    // The IFrame API has no load call accepting both a video ID and a playlist ID.
+    // Use the embed parameters for that combination, including on subsequent opens.
+    if (this.player && (!this.ready || (target.id && target.list))) {
+      this.player.destroy();
+      this.player = null;
+      this.ready = false;
+      this.state = -1;
+      const mount = document.createElement('div');
+      mount.id = 'yt-player';
+      document.getElementById('yt-frame').replaceChildren(mount);
+    }
     if (!this.player) {
       const vars = { autoplay: 1, playsinline: 1, rel: 0, fs: 0, start: target.start || 0 };
       if (target.list) Object.assign(vars, { listType: 'playlist', list: target.list });
@@ -144,14 +156,14 @@ export class YouTubeApp {
         videoId: target.id || undefined,
         playerVars: vars,
         events: {
-          onReady: () => {
+          onReady: (e) => {
+            if (e.target !== this.player) return;
             this.ready = true;
             this.player.setVolume(Math.round(this.room.settings.volume * 100));
-            if (this.current !== target) this._load(this.current);
             this.room.refresh();
           },
-          onStateChange: (e) => this._onState(e.data),
-          onError: (e) => this._onError(e.data),
+          onStateChange: (e) => e.target === this.player && this._onState(e.data),
+          onError: (e) => e.target === this.player && this._onError(e.data),
         },
       });
     } else if (this.ready) {

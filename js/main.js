@@ -338,6 +338,9 @@ const STEREO = [
   { value: 'tb', label: '3D TB' },
 ];
 
+const PACKING = ['auto', 'half', 'full'];
+const PACKING_LABEL = { auto: 'Авто', half: 'Half', full: 'Full' };
+
 let clockText = '';
 const clockNow = () => new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
@@ -376,8 +379,14 @@ panel.builder = (p) => {
   if (app.media) {
     const off = !screen.media;
     p.text('Формат', M + 4, fy + 36, { size: 28, color: T.muted });
-    p.segmented('fmt:p', M + 130, fy, 560, 72, PROJECTIONS, off ? null : screen.projection, (v) => room.setFormat({ projection: v }), { disabled: off });
-    p.segmented('fmt:s', M + 720, fy, 470, 72, STEREO, off ? null : screen.stereo, (v) => room.setFormat({ stereo: v }), { disabled: off });
+    p.segmented('fmt:p', M + 130, fy, 405, 72, PROJECTIONS, off ? null : screen.projection, (v) => room.setFormat({ projection: v }), { disabled: off });
+    p.segmented('fmt:s', M + 556, fy, 440, 72, STEREO, off ? null : screen.stereo, (v) => room.setFormat({ stereo: v }), { disabled: off });
+    if (!off && screen.stereo !== 'mono' && screen.projection === 'flat') {
+      p.button('fmt:packing', M + 1012, fy, 180, 72, {
+        label: PACKING_LABEL[screen.packing],
+        onClick: () => room.setFormat({ packing: PACKING[(PACKING.indexOf(screen.packing) + 1) % PACKING.length] }),
+      });
+    }
     p.button('center', W - M - 200, fy, 200, 72, { label: 'Центр', icon: 'target', size: 28, onClick: () => room.recenter() });
     fy += 92;
   }
@@ -514,7 +523,10 @@ function setStatus(text, kind = '') {
   statusEl.className = `chip ${kind}`;
 }
 
+let startingXR = false;
+
 async function checkXR() {
+  if (startingXR || renderer.xr.isPresenting) return;
   if (!navigator.xr) {
     setStatus('WebXR недоступен — режим предпросмотра', 'warn');
     return;
@@ -525,6 +537,7 @@ async function checkXR() {
   } catch {
     /* blocked by policy */
   }
+  if (startingXR || renderer.xr.isPresenting) return;
   vrBtn.disabled = !ok;
   if (ok) setStatus('Шлем готов', 'ok');
   else setStatus('Шлем не найден — режим предпросмотра', 'warn');
@@ -533,11 +546,19 @@ navigator.xr?.addEventListener?.('devicechange', checkXR);
 
 vrBtn.addEventListener('click', async () => {
   if (renderer.xr.isPresenting) return room.exitVR();
+  if (startingXR) return;
+  startingXR = true;
+  vrBtn.disabled = true;
+  let session;
   try {
-    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+    session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     await renderer.xr.setSession(session);
   } catch (e) {
+    if (session) await session.end().catch(() => {});
     setStatus(`Не удалось запустить VR: ${e.message}`, 'warn');
+  } finally {
+    startingXR = false;
+    vrBtn.disabled = false;
   }
 });
 

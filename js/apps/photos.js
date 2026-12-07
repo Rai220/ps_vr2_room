@@ -61,7 +61,7 @@ export class PhotoApp {
     if (this.room.active !== this || !this.texture || !this.current) return;
     const img = this.texture.image;
     this.room.screen.setMedia(this.texture, img.width, img.height);
-    this.room.setFormat({ projection: this.current.projection, stereo: this.current.stereo });
+    this.room.setFormat({ projection: this.current.projection, stereo: this.current.stereo, packing: this.current.packing ?? 'auto' });
   }
 
   addFiles(files) {

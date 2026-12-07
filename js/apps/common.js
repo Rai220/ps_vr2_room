@@ -10,7 +10,20 @@ export function guessFormat(name) {
   if (/(^|[^a-z0-9])(vr)?180(?![0-9p])/.test(n)) projection = '180';
   if (/(^|[^a-z0-9])(sbs|hsbs|fsbs|lr|3dh)([^a-z0-9]|$)/.test(n)) stereo = 'sbs';
   if (/(^|[^a-z0-9])(tb|ou|htab|3dv)([^a-z0-9]|$)/.test(n)) stereo = 'tb';
-  return { projection, stereo };
+  let packing = 'auto';
+  // "hou" and "fou" are also plain words (Hou Yi, Pierrot le Fou): as over-under
+  // labels they count only with a separator (H-OU) or in a name that says 3D.
+  const says3d = /(^|[^a-z0-9])3d([^a-z0-9]|$)/.test(n);
+  const explicit =
+    n.match(/(?:^|[^a-z0-9])(half|full|h|f)[ ._-]?(sbs|tb|tab)(?=$|[^a-z0-9])/) ||
+    n.match(/(?:^|[^a-z0-9])(half|full)[ ._-]?(ou)(?=$|[^a-z0-9])/) ||
+    n.match(/(?:^|[^a-z0-9])(h|f)[._-](ou)(?=$|[^a-z0-9])/) ||
+    (says3d && n.match(/(?:^|[^a-z0-9])(h|f)(ou)(?=$|[^a-z0-9])/));
+  if (explicit) {
+    stereo = explicit[2] === 'sbs' ? 'sbs' : 'tb';
+    packing = explicit[1].startsWith('h') ? 'half' : 'full';
+  }
+  return { projection, stereo, packing };
 }
 
 const PROJECTION_NAMES = { flat: 'экран', 180: '180°', 360: '360°' };
