@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS VR2 Room</title>
+<meta name="description" content="VR-комната для PlayStation VR2 на ПК: YouTube, видеоплеер, экран компьютера и панорамы на большом виртуальном экране.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1020'/%3E%3Cpath d='M12 9v14l12-7z' fill='%236ea8ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<header id="hud">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <span class="name">PS VR2 Room</span>
+  </div>
+  <form id="link-form" autocomplete="off">
+    <input id="link-input" type="text" spellcheck="false"
+           placeholder="Ссылка на YouTube, видео или фото…" aria-label="Ссылка на YouTube, видео или фото">
+    <button type="submit">Открыть</button>
+  </form>
+  <div class="actions">
+    <span id="xr-status" class="chip" role="status">Проверяю шлем…</span>
+    <button id="help-btn" type="button" class="ghost">Справка</button>
+    <button id="vr-btn" type="button" class="primary" disabled>Войти в VR</button>
+  </div>
+</header>
+
+<p id="hint">Тяните мышью, чтобы осмотреться · кликайте по пульту · перетащите сюда видео или фото</p>
+
+<section id="yt-stage" hidden aria-label="Плеер YouTube">
+  <div id="yt-frame"><div id="yt-player"></div></div>
+  <button id="yt-close" type="button" aria-label="Свернуть плеер">×</button>
+</section>
+
+<input id="file-video" type="file" multiple accept="video/*,.mkv,.mov" hidden>
+<input id="file-photo" type="file" multiple accept="image/*" hidden>
+
+<dialog id="help">
+  <h2>Как пользоваться</h2>
+  <h3>Что нужно для VR</h3>
+  <ul>
+    <li>PS VR2 с ПК-адаптером Sony, Windows 10/11 и SteamVR.</li>
+    <li>Chrome или Edge. SteamVR должен быть выбран OpenXR-рантаймом (SteamVR → Настройки → OpenXR).</li>
+    <li>Запустите SteamVR, откройте этот сайт и нажмите «Войти в VR».</li>
+  </ul>
+  <p>Без шлема сайт работает в режиме предпросмотра: мышь вместо контроллеров.</p>
+  <h3>Управление в шлеме</h3>
+  <ul>
+    <li><b>Курок</b> — нажать кнопку на пульте.</li>
+    <li><b>Боковая кнопка (grip)</b> — взять и передвинуть пульт или экран.</li>
+    <li><b>Стик влево/вправо</b> — перемотка на 10 с, <b>вверх/вниз</b> — громкость.</li>
+    <li><b>Крест / квадрат (нижняя кнопка)</b> — пауза, <b>круг / треугольник (верхняя)</b> — скрыть или показать пульт.</li>
+  </ul>
+  <h3>Приложения</h3>
+  <ul>
+    <li><b>Видео</b> — файлы с компьютера и прямые ссылки; обычный экран, 180° и 360°, 3D (SBS / TB).</li>
+    <li><b>YouTube</b> — ролик по ссылке. В шлеме картинка идёт через захват этой вкладки: Chrome один раз спросит разрешение на мониторе.</li>
+    <li><b>Экран</b> — любое окно или весь рабочий стол на большом экране: браузер, игры, стриминг.</li>
+    <li><b>Фото</b> — снимки и панорамы 180°/360°.</li>
+  </ul>
+  <p class="note">Диалоги выбора файлов и захвата экрана открываются на мониторе, поэтому удобнее подготовить всё до входа в VR.</p>
+  <form method="dialog"><button class="primary">Понятно</button></form>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
