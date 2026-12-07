@@ -20,8 +20,8 @@ if (new URLSearchParams(location.search).has('emu')) {
 
 // ---------- settings ----------
 
-const SETTINGS_KEY = 'psvr2room.v1';
-const DEFAULTS = { env: 'space', width: 4.2, distance: 3.4, curve: 0.5, glow: true, volume: 0.8, ytHistory: [] };
+const SETTINGS_KEY = 'psvr2room.v2';
+const DEFAULTS = { env: 'room', width: 4.2, distance: 3.4, curve: 0.5, glow: true, volume: 0.8, ytHistory: [] };
 
 function loadSettings() {
   try {
@@ -40,24 +40,35 @@ renderer.setClearColor(0x000000);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 
-const DESKTOP_EYE = 1.5;
+const DESKTOP_EYE = 1.2; // sitting on the sofa
 const DESKTOP_FOV = 80;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(DESKTOP_FOV, 1, 0.05, 600);
 camera.position.set(0, DESKTOP_EYE, 0);
 camera.layers.enable(1); // on a monitor, show the left-eye picture of 3D content
 
-const stage = new THREE.Group(); // everything placed "in front of the user"
+// The user's body: the camera and the controllers ride on this group. Walking and
+// turning move the rig; the room, the screen and the console stay where they are.
+const rig = new THREE.Group();
+rig.add(camera);
+
+const stage = new THREE.Group(); // the screen and the console; the sofa is at its origin
 const env = new Environment();
 const screen = new MediaScreen();
 screen.glow.raycast = () => {};
 const panel = new Panel({ w: 1500, h: 900, width: 1.2, anisotropy: renderer.capabilities.getMaxAnisotropy() });
 panel.mesh.userData.grab = true;
 stage.add(screen.group, panel.mesh);
-scene.add(env.group, stage, screen.dome);
+scene.add(env.group, stage, screen.dome, rig);
 
-const input = new Input({ renderer, camera, scene, canvas });
-input.targets.push(panel.mesh, screen.group);
+// The light the TV throws into the living room, coloured by the picture.
+const tvLight = new THREE.PointLight(0xffffff, 0, 11, 1.6);
+tvLight.position.set(0, 0, 0.8);
+screen.group.add(tvLight);
+
+const input = new Input({ renderer, camera, scene, rig, canvas });
+input.targets.push(panel.mesh, screen.group, env.living.props.group);
+input.reachable = env.living.props.props.map((p) => p.root);
 
 // ---------- room: what the apps talk to ----------
 
@@ -127,25 +138,36 @@ const room = {
     const H = s.width / screen._aspect();
     // Keep the bottom edge about 9° below eye level, but never push a huge screen up into the sky.
     const lift = Math.min(H / 2 - 0.158 * s.distance, H * 0.25);
-    screen.group.position.set(0, eye + lift, -s.distance);
+    const y = eye + lift;
+    screen.group.position.set(0, y, -s.distance);
     screen.group.rotation.set(0, 0, 0);
+    // The living room is fitted around the screen (leave headroom for 4:3 pictures).
+    env.living.layout({
+      screenW: s.width,
+      screenTop: y + Math.max(H, s.width * 0.75) / 2,
+      screenBottom: y - H / 2,
+      distance: s.distance,
+    });
+    keepInside();
   },
 
-  /** Put the screen and the console in front of where the user is looking now. */
+  /**
+   * Bring the user back to the sofa, facing the screen, with the console at hand.
+   * The room does not move: the rig is shifted so that the head ends up over the seat.
+   */
   recenter() {
-    const p = new THREE.Vector3();
-    const d = new THREE.Vector3();
-    camera.getWorldPosition(p);
-    camera.getWorldDirection(d);
-    eye = p.y;
-    stage.position.set(p.x, 0, p.z);
-    stage.rotation.set(0, Math.atan2(-d.x, -d.z), 0);
-    env.group.position.copy(stage.position);
-    env.group.rotation.copy(stage.rotation);
-    panel.mesh.position.set(0, eye - 0.62, -1.05);
-    panel.mesh.rotation.set(-0.52, 0, 0);
+    const yaw = headingOf(_v.set(0, 0, -1).applyQuaternion(camera.quaternion)); // within the rig
+    rig.rotation.set(0, -yaw, 0);
+    _v.copy(camera.position).applyAxisAngle(UP, -yaw);
+    rig.position.set(-_v.x, 0, -_v.z);
+    eye = camera.position.y;
     room.applyLayout();
+    summonPanel();
     setPanelVisible(true);
+  },
+
+  resetProps() {
+    env.living.resetProps();
   },
 
   exitVR() {
@@ -202,6 +224,92 @@ function setPanelVisible(v) {
   panel.mesh.visible = v;
   if (!v) panel.pointerLeave();
   else panel.invalidate();
+}
+
+// ---------- moving around ----------
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _v = new THREE.Vector3();
+const _head = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const keys = new Set();
+const WALK_SPEED = 1.7; // m/s
+const RUN_SPEED = 3.4;
+const SNAP_TURN = Math.PI / 6;
+
+/** Compass heading of a direction: 0 looks at the screen (−Z), positive turns left. */
+function headingOf(dir) {
+  return Math.atan2(-dir.x, -dir.z);
+}
+
+/** Never let the head leave the room. */
+function keepInside() {
+  camera.getWorldPosition(_head);
+  const b = env.bounds();
+  rig.position.x += Math.min(Math.max(_head.x, b.minX), b.maxX) - _head.x;
+  rig.position.z += Math.min(Math.max(_head.z, b.minZ), b.maxZ) - _head.z;
+}
+
+function walk(dt) {
+  let mx = input.move.x;
+  let my = input.move.y;
+  if (!renderer.xr.isPresenting) {
+    mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    my = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+  }
+  if (!mx && !my) return;
+  camera.getWorldDirection(_fwd);
+  _fwd.y = 0;
+  if (_fwd.lengthSq() < 1e-6) return;
+  _fwd.normalize();
+  const len = Math.hypot(mx, my);
+  if (len > 1) {
+    mx /= len;
+    my /= len;
+  }
+  const step = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED) * dt;
+  // forward is _fwd, right is (−fwd.z, 0, fwd.x)
+  rig.position.x += (_fwd.x * my - _fwd.z * mx) * step;
+  rig.position.z += (_fwd.z * my + _fwd.x * mx) * step;
+  keepInside();
+}
+
+/** Turn the body on the spot (around the head, not around the rig's origin). */
+function turn(angle) {
+  camera.getWorldPosition(_head);
+  rig.rotation.y += angle;
+  camera.getWorldPosition(_v);
+  rig.position.x += _head.x - _v.x;
+  rig.position.z += _head.z - _v.z;
+}
+
+/** Put the console within reach, in front of where the user is and looks now. */
+function summonPanel() {
+  if (panel.mesh.parent !== stage) return; // being carried
+  camera.getWorldPosition(_head);
+  camera.getWorldDirection(_fwd);
+  const yaw = headingOf(_fwd);
+  panel.mesh.position.set(_head.x - Math.sin(yaw) * 1.05, _head.y - 0.62, _head.z - Math.cos(yaw) * 1.05);
+  panel.mesh.rotation.set(-0.52, yaw, 0, 'YXZ');
+}
+
+function panelAtHand() {
+  camera.getWorldPosition(_head);
+  camera.getWorldDirection(_fwd);
+  panel.mesh.getWorldPosition(_v).sub(_head);
+  _v.y = 0;
+  const d = _v.length();
+  return d < 1.8 && _v.dot(_fwd) / (d || 1) > 0.2;
+}
+
+/** Hide the console if it is at hand; otherwise call it over. */
+function togglePanel() {
+  if (panel.mesh.visible && panelAtHand()) {
+    setPanelVisible(false);
+  } else {
+    summonPanel();
+    setPanelVisible(true);
+  }
 }
 
 function setVolume(v) {
@@ -307,28 +415,40 @@ panel.builder = (p) => {
 
 // ---------- input wiring ----------
 
-input.onIdleTrigger = () => setPanelVisible(true);
+input.onIdleTrigger = () => {
+  if (panel.mesh.visible) return;
+  summonPanel();
+  setPanelVisible(true);
+};
 input.onButton = (name) => {
   if (name === 'a') room.active?.transport?.toggle();
-  else if (name === 'b') setPanelVisible(!panel.mesh.visible);
+  else if (name === 'b') togglePanel();
 };
 input.onStick = (dir) => {
-  if (dir === 'left') seekBy(-10);
-  else if (dir === 'right') seekBy(10);
+  if (dir === 'left') turn(SNAP_TURN);
+  else if (dir === 'right') turn(-SNAP_TURN);
   else setVolume(room.settings.volume + (dir === 'up' ? 0.05 : -0.05));
 };
+env.living.onRemote = () => room.active?.transport?.toggle();
 
+// Keys are matched by position (e.code), so they work in any keyboard layout.
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement || e.metaKey || e.ctrlKey) return;
-  if (e.key === ' ') room.active?.transport?.toggle();
-  else if (e.key === 'ArrowLeft') seekBy(-10);
-  else if (e.key === 'ArrowRight') seekBy(10);
-  else if (e.key === 'ArrowUp') setVolume(room.settings.volume + 0.05);
-  else if (e.key === 'ArrowDown') setVolume(room.settings.volume - 0.05);
-  else if (e.key === 'h' || e.key === 'р') setPanelVisible(!panel.mesh.visible);
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement || e.metaKey || e.ctrlKey || e.altKey) return;
+  keys.add(e.code);
+  if (e.code === 'Space') room.active?.transport?.toggle();
+  else if (e.code === 'ArrowLeft') seekBy(-10);
+  else if (e.code === 'ArrowRight') seekBy(10);
+  else if (e.code === 'ArrowUp') setVolume(room.settings.volume + 0.05);
+  else if (e.code === 'ArrowDown') setVolume(room.settings.volume - 0.05);
+  else if (e.code === 'KeyH' && !e.repeat) togglePanel();
+  else if (e.code === 'KeyQ') turn(SNAP_TURN / 2);
+  else if (e.code === 'KeyE') turn(-SNAP_TURN / 2);
+  else if (e.code === 'KeyR' && !e.repeat) room.recenter();
   else return;
   e.preventDefault();
 });
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
 
 // ---------- page chrome ----------
 
@@ -461,6 +581,7 @@ checkXR();
 
 let last = performance.now();
 let slowTick = 0;
+let dim = 1;
 
 renderer.setAnimationLoop((t) => {
   const dt = Math.min(0.1, (t - last) / 1000);
@@ -468,6 +589,8 @@ renderer.setAnimationLoop((t) => {
 
   if (recenterIn > 0 && --recenterIn === 0) room.recenter();
 
+  walk(dt);
+  rig.updateMatrixWorld(true); // controllers and camera where they are this frame
   input.update(t);
 
   if (t - slowTick > 250) {
@@ -481,10 +604,18 @@ renderer.setAnimationLoop((t) => {
 
   env.setHidden(screen.immersive);
   screen.update(camera, dt, t);
-  env.update(t);
+  env.update(t, dt);
+
+  // Living room mood: the lights go down while something is playing, and the TV lights the room.
+  const watching = !!screen.media && (room.active.transport ? room.active.transport.playing : true);
+  dim += ((watching ? 0.3 : 1) - dim) * Math.min(1, dt * 1.5);
+  env.living.setDim(Math.round(dim * 50) / 50);
+  tvLight.color.copy(screen.tint);
+  tvLight.intensity = env.inRoom ? 2.4 * screen.width * screen.height : 0;
   if (panel.mesh.visible) panel.update();
   renderer.render(scene, camera);
 });
 
 // Handy for debugging from the console.
 window.room = room;
+window.rig = rig;

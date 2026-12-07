@@ -1,9 +1,12 @@
 // Pointer input: the mouse in desktop preview, laser rays from the controllers in VR.
-// Both drive the same Panel pointer API. Also: grip-to-grab and gamepad shortcuts.
+// Both drive the same Panel pointer API. Also: grabbing things (grip in VR, mouse
+// press on the desktop), the walking stick and gamepad shortcuts.
 import * as THREE from 'three';
 
 const RAY_LENGTH = 6;
 const _m = new THREE.Matrix4();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
 
 function isShown(obj) {
@@ -17,16 +20,22 @@ function grabRoot(obj) {
 }
 
 export class Input {
-  constructor({ renderer, camera, scene, canvas }) {
+  /** `rig` is the group that carries the camera and the controllers around the room. */
+  constructor({ renderer, camera, scene, rig, canvas }) {
     this.renderer = renderer;
     this.camera = camera;
     this.scene = scene;
+    this.rig = rig;
     this.canvas = canvas;
 
     this.targets = []; // objects the rays can hit
     this.onIdleTrigger = null; // trigger pressed while pointing at nothing
     this.onButton = null; // ('a' | 'b') face button pressed
-    this.onStick = null; // ('left' | 'right' | 'up' | 'down') thumbstick flick / hold
+    this.onStick = null; // ('left' | 'right' | 'up' | 'down') right thumbstick flick / hold
+    /** Left thumbstick this frame: x = strafe right, y = forward. */
+    this.move = { x: 0, y: 0 };
+    /** Things that can also be taken by simply reaching for them (no need to aim). */
+    this.reachable = [];
 
     this.raycaster = new THREE.Raycaster();
     this.raycaster.layers.enableAll();
@@ -40,6 +49,7 @@ export class Input {
     this.pitch = -0.15;
     this._look = null;
     this._mousePanel = null;
+    this._mouseHeld = null;
     this._hoverPanel = null;
     this._bindMouse();
     this.applyLook();
@@ -90,14 +100,16 @@ export class Input {
     cursor.renderOrder = 100;
     cursor.visible = false;
 
-    this.scene.add(c, grip, cursor);
+    this.rig.add(c, grip);
+    this.scene.add(cursor);
 
-    const s = { index, c, grip, ray, cursor, source: null, hit: null, pressPanel: null, grabbed: null, buttons: [], stickDir: null, stickAt: 0 };
+    const s = { index, c, grip, ray, cursor, source: null, hand: 'none', hit: null, pressPanel: null, grabbed: null, buttons: [], stickDir: null, stickAt: 0 };
 
     c.addEventListener('connected', (e) => {
       if (e.data.targetRayMode !== 'tracked-pointer') return;
       s.source = e.data;
-      if (e.data.handedness === 'right') this.primary = index;
+      s.hand = e.data.handedness;
+      if (s.hand === 'right') this.primary = index;
     });
     c.addEventListener('disconnected', () => {
       this._cancel(s);
@@ -137,6 +149,10 @@ export class Input {
 
   _press(s) {
     if (!s.source) return;
+    if (s.grabbed?.userData.onUse) {
+      s.grabbed.userData.onUse(); // e.g. the TV remote
+      return;
+    }
     this.primary = s.index;
     const p = Input._panelPoint(this._aim(s));
     if (p) {
@@ -164,18 +180,45 @@ export class Input {
     }
   }
 
+  /** The closest reachable thing within arm's reach of a controller, if any. */
+  _near(s) {
+    _a.setFromMatrixPosition(s.c.matrixWorld);
+    let best = null;
+    let bestD = 0.2;
+    for (const o of this.reachable) {
+      if (!isShown(o) || this.controllers.some((k) => k.grabbed === o) || o === this._mouseHeld) continue;
+      const d = o.getWorldPosition(_b).distanceTo(_a);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  _take(root, holder, viaMouse) {
+    root.userData.home ??= root.parent;
+    holder.attach(root);
+    root.userData.onGrab?.(holder, viaMouse);
+  }
+
+  _putBack(root) {
+    (root.userData.home ?? this.scene).attach(root);
+    root.userData.onDrop?.();
+  }
+
   _grab(s) {
     if (!s.source || s.grabbed) return;
-    const root = grabRoot(this._aim(s)?.object);
-    if (!root) return;
-    root.userData.home ??= root.parent;
-    s.c.attach(root);
+    let root = this._near(s) ?? grabRoot(this._aim(s)?.object);
+    // one thing cannot be in two hands
+    if (!root || this.controllers.some((k) => k.grabbed === root)) return;
+    this._take(root, s.c, false);
     s.grabbed = root;
   }
 
   _drop(s) {
     if (!s.grabbed) return;
-    (s.grabbed.userData.home ?? this.scene).attach(s.grabbed);
+    this._putBack(s.grabbed);
     s.grabbed = null;
   }
 
@@ -191,6 +234,13 @@ export class Input {
     }
     const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] || 0;
     const ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1] || 0;
+    if (s.hand === 'left') {
+      // the left stick walks
+      const dead = 0.18;
+      this.move.x = Math.abs(ax) > dead ? ax : 0;
+      this.move.y = Math.abs(ay) > dead ? -ay : 0;
+      return;
+    }
     let dir = null;
     if (Math.abs(ax) > 0.7 && Math.abs(ax) >= Math.abs(ay)) dir = ax > 0 ? 'right' : 'left';
     else if (Math.abs(ay) > 0.7) dir = ay > 0 ? 'down' : 'up';
@@ -208,6 +258,7 @@ export class Input {
 
   /** Call once per frame. */
   update(now) {
+    this.move.x = this.move.y = 0;
     if (!this.presenting) {
       for (const s of this.controllers) s.cursor.visible = false;
       return;
@@ -247,7 +298,8 @@ export class Input {
     const r = this.canvas.getBoundingClientRect();
     _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(_ndc, this.camera);
-    return Input._panelPoint(this._cast());
+    this._mouseCast = this._cast();
+    return Input._panelPoint(this._mouseCast);
   }
 
   _bindMouse() {
@@ -264,7 +316,14 @@ export class Input {
       } else {
         this._look = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
         el.classList.add('dragging');
-        this.onIdleTrigger?.();
+        // pressing on a thing picks it up; it is carried while the button is held
+        const root = grabRoot(this._mouseCast?.object);
+        if (root?.userData.onGrab) {
+          this._take(root, this.camera, true);
+          this._mouseHeld = root;
+        } else {
+          this.onIdleTrigger?.();
+        }
       }
     });
 
@@ -295,6 +354,10 @@ export class Input {
         const p = e.type === 'pointerup' ? this._mouseHit(e) : null;
         if (p && p.panel === panel) panel.pointerUp(p.x, p.y);
         else panel.pointerUp(null, null);
+      }
+      if (this._mouseHeld) {
+        this._putBack(this._mouseHeld);
+        this._mouseHeld = null;
       }
       this._look = null;
       el.classList.remove('dragging');

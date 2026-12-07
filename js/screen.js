@@ -98,7 +98,12 @@ export class MediaScreen {
       }),
     );
     this.glow.renderOrder = -1;
-    this.group.add(this.glow);
+    // thin black frame around the picture, like a TV bezel
+    this.bezel = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x050506, toneMapped: false }));
+    this.bezel.frustumCulled = false;
+    this.group.add(this.glow, this.bezel);
+    /** Average colour of the picture: drives the backlight and the light the TV casts. */
+    this.tint = new THREE.Color(0x223355);
 
     this.projection = 'flat'; // 'flat' | '180' | '360'
     this.stereo = 'mono'; // 'mono' | 'sbs' | 'tb'
@@ -106,6 +111,7 @@ export class MediaScreen {
     this.distance = 3.4;
     this.curve = 0.5; // 0 = flat, 1 = radius equals distance
     this.glowOn = true;
+    this.height = this.width / IDLE_ASPECT;
     this.media = null; // { texture, w, h }
 
     this._idleCanvas = document.createElement('canvas');
@@ -174,8 +180,14 @@ export class MediaScreen {
         const H = this.width / this._aspect();
         const radius = this.curve > 0.02 ? this.distance / this.curve : 0;
         g = sheetGeometry(this.width, H, radius);
+        this.height = H;
         this.glow.scale.set(this.width * 2.1, H * 2.6, 1);
         this.glow.position.set(0, 0, -0.25);
+        if (eye === 'L') {
+          this.bezel.geometry.dispose();
+          this.bezel.geometry = sheetGeometry(this.width + 0.07, H + 0.07, radius);
+          this.bezel.position.z = -0.012;
+        }
       }
       return remapUV(g, eyeRect(stereo, eye));
     };
@@ -263,9 +275,10 @@ export class MediaScreen {
     if (this.immersive) {
       camera.getWorldPosition(this._camPos);
       this.dome.position.copy(this._camPos);
-    } else if (this.glowOn) {
+    } else {
       this._probeColor(now);
-      this.glow.material.color.lerp(this._glowTarget, Math.min(1, dt * 4));
+      this.tint.lerp(this._glowTarget, Math.min(1, dt * 4));
+      this.glow.material.color.copy(this.tint);
     }
     if (!this.media) this._drawIdle();
   }

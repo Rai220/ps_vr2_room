@@ -55,13 +55,18 @@ export class SettingsApp {
 
     y += 6;
     p.text('Окружение', r.x + 4, y + 36, { size: 30 });
-    p.segmented('s:env', sx, y, 640, 72, ENVIRONMENTS, s.env, (v) => {
+    p.segmented('s:env', sx, y, r.x + r.w - sx, 72, ENVIRONMENTS, s.env, (v) => {
       s.env = v;
       room.env.set(v);
+      room.applyLayout();
       room.saveSettings();
       p.invalidate();
     });
-    p.button('s:glow', sx + 660, y, r.x + r.w - (sx + 660), 72, {
+    y += 92;
+
+    const inRoom = s.env === 'room';
+    p.button('s:center', r.x, y, 330, 76, { label: inRoom ? 'На диван' : 'По центру', icon: 'target', onClick: () => room.recenter() });
+    p.button('s:glow', r.x + 346, y, 250, 76, {
       label: 'Подсветка',
       on: s.glow,
       size: 28,
@@ -72,20 +77,18 @@ export class SettingsApp {
         p.invalidate();
       },
     });
-    y += 96;
-
-    p.button('s:center', r.x, y, 430, 76, { label: 'Поставить передо мной', icon: 'target', onClick: () => room.recenter() });
+    p.button('s:props', r.x + 612, y, 400, 76, { label: 'Вернуть предметы', disabled: !inRoom, size: 28, onClick: () => room.resetProps() });
     if (room.presenting) {
-      p.button('s:exit', r.x + 446, y, 300, 76, { label: 'Выйти из VR', icon: 'exit', onClick: () => room.exitVR() });
+      p.button('s:exit', r.x + r.w - 300, y, 300, 76, { label: 'Выйти из VR', icon: 'exit', onClick: () => room.exitVR() });
     }
-    y += 104;
+    y += 96;
 
     p.box(r.x, y, r.w, r.y + r.h - y, { fill: 'rgba(255,255,255,0.03)', stroke: T.line });
     p.text('Управление', r.x + 28, y + 40, { size: 26, color: T.accent, weight: 600 });
     p.paragraph(
-      'Курок — нажать кнопку  ·  Grip — взять и передвинуть пульт или экран\n' +
-        'Стик влево / вправо — перемотка на 10 с  ·  вверх / вниз — громкость\n' +
-        'Нижняя кнопка — пауза  ·  верхняя — скрыть или показать пульт',
+      'Курок — нажать кнопку  ·  Grip — взять предмет, пульт или экран; отпустить — бросить\n' +
+        'Левый стик — ходить  ·  правый: влево / вправо — поворот, вверх / вниз — громкость\n' +
+        'Нижняя кнопка — пауза  ·  верхняя — убрать пульт или позвать его к себе',
       r.x + 28,
       y + 66,
       r.w - 56,

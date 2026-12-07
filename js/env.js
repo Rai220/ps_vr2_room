@@ -1,6 +1,8 @@
-// Surroundings: a starry void, a dark cinema hall, or pure black (best contrast on OLED).
-// Everything is unlit and cheap — the headset wants 90–120 fps at ~2000×2040 per eye.
+// Surroundings: a living room, a starry void, a dark cinema hall, or pure black
+// (best contrast on OLED). Everything stays cheap — the headset wants 90–120 fps
+// at ~2000×2040 per eye.
 import * as THREE from 'three';
+import { LivingRoom } from './room.js';
 
 function buildSpace() {
   const g = new THREE.Group();
@@ -137,6 +139,7 @@ function buildCinema() {
 }
 
 export const ENVIRONMENTS = [
+  { value: 'room', label: 'Гостиная' },
   { value: 'space', label: 'Космос' },
   { value: 'cinema', label: 'Кинозал' },
   { value: 'void', label: 'Темнота' },
@@ -145,12 +148,13 @@ export const ENVIRONMENTS = [
 export class Environment {
   constructor() {
     this.group = new THREE.Group();
-    this.sets = { space: buildSpace(), cinema: buildCinema(), void: new THREE.Group() };
+    this.living = new LivingRoom();
+    this.sets = { room: this.living.group, space: buildSpace(), cinema: buildCinema(), void: new THREE.Group() };
     for (const s of Object.values(this.sets)) {
       s.visible = false;
       this.group.add(s);
     }
-    this.current = 'space';
+    this.current = 'room';
     this.hidden = false;
     this._apply();
   }
@@ -172,8 +176,21 @@ export class Environment {
     for (const [name, s] of Object.entries(this.sets)) s.visible = !this.hidden && name === this.current;
   }
 
-  update(t) {
+  /** True while the living room (with its lights and things) is what the user sees. */
+  get inRoom() {
+    return this.current === 'room' && !this.hidden;
+  }
+
+  /** How far the user may walk: { minX, maxX, minZ, maxZ } around the sofa. */
+  bounds() {
+    if (this.current === 'room') return this.living.walk;
+    if (this.current === 'cinema') return { minX: -7, maxX: 7, minZ: -11.5, maxZ: 7.5 };
+    return { minX: -25, maxX: 25, minZ: -25, maxZ: 25 };
+  }
+
+  update(t, dt) {
     const stars = this.sets.space.userData.stars;
     if (stars.parent.visible) stars.rotation.y = t * 0.000004;
+    if (this.inRoom) this.living.update(dt);
   }
 }
