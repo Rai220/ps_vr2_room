@@ -214,3 +214,6 @@ dialog#help form { margin-top: 16px; text-align: right; }
   .actions { margin-left: auto; }
   .chip { display: none; }
 }
+
+body.on-coaster #link-form, body.on-coaster #xr-status, body.on-coaster #hint { display: none; }
+body.on-coaster #hud { right: auto; }

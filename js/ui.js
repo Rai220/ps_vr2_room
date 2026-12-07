@@ -20,6 +20,7 @@ export const T = {
 
 // 24×24 icon paths, filled with the even-odd rule.
 const ICON_PATHS = {
+  games: 'M6 6h12l4 12-2 2-5-4H9l-5 4-2-2zM6 10v2H4.8v1.5H6V15h1.5v-1.5H9V12H7.5v-2zM15 10v2h2v-2zM18 13v2h2v-2z',
   play: 'M8 5v14l11-7z',
   pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
   prev: 'M6 6h2v12H6zM9.5 12l8.5 6V6z',

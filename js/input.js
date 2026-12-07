@@ -28,6 +28,7 @@ export class Input {
     this.rig = rig;
     this.canvas = canvas;
 
+    this.roomInput = true;
     this.targets = []; // objects the rays can hit
     this.onIdleTrigger = null; // trigger pressed while pointing at nothing
     this.onButton = null; // ('a' | 'b') face button pressed
@@ -136,6 +137,7 @@ export class Input {
   }
 
   _cast() {
+    if (!this.roomInput) return null;
     const hits = this.raycaster.intersectObjects(this.targets, true);
     for (const h of hits) if (isShown(h.object)) return h;
     return null;
@@ -196,6 +198,16 @@ export class Input {
     return best;
   }
 
+  suspendRoomInput() {
+    this.roomInput = false;
+    for (const s of this.controllers) {
+      this._cancel(s);
+      this._drop(s);
+    }
+    if (this._mouseHeld) this._putBack(this._mouseHeld);
+    this._mouseHeld = null;
+  }
+
   _take(root, holder, viaMouse) {
     root.userData.home ??= root.parent;
     holder.attach(root);
@@ -208,7 +220,7 @@ export class Input {
   }
 
   _grab(s) {
-    if (!s.source || s.grabbed) return;
+    if (!this.roomInput || !s.source || s.grabbed) return;
     let root = this._near(s) ?? grabRoot(this._aim(s)?.object);
     // one thing cannot be in two hands
     if (!root || this.controllers.some((k) => k.grabbed === root)) return;
@@ -270,7 +282,7 @@ export class Input {
       const isPrimary = s.index === this.primary;
       s.ray.scale.z = hit ? hit.distance : RAY_LENGTH;
       s.ray.material.opacity = isPrimary ? 0.8 : 0.25;
-      s.ray.visible = !s.grabbed;
+      s.ray.visible = this.roomInput && !s.grabbed;
       s.cursor.visible = !!hit && isPrimary;
       if (s.cursor.visible) {
         s.cursor.position.copy(hit.point);

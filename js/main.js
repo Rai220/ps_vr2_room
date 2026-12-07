@@ -4,6 +4,7 @@ import { Panel, T, formatTime } from './ui.js';
 import { MediaScreen } from './screen.js';
 import { Environment } from './env.js';
 import { Input } from './input.js';
+import { GamesApp } from './apps/games.js';
 import { VideoApp } from './apps/video.js';
 import { YouTubeApp, parseYouTube } from './apps/youtube.js';
 import { MirrorApp } from './apps/mirror.js';
@@ -217,7 +218,34 @@ const youtube = new YouTubeApp(room);
 const mirror = new MirrorApp(room);
 const photos = new PhotoApp(room);
 const settingsApp = new SettingsApp(room);
-room.apps = [video, youtube, mirror, photos, settingsApp];
+const gameButton = document.getElementById('games-btn');
+const games = new GamesApp(room, {
+  rig, camera,
+  enter() {
+    input.suspendRoomInput();
+    recenterIn = 0;
+    keys.clear();
+    document.body.classList.add('on-coaster');
+    gameButton.textContent = 'В комнату';
+  },
+  leave() {
+    document.body.classList.remove('on-coaster');
+    input.roomInput = true;
+    gameButton.textContent = 'Игры';
+    summonPanel();
+    setPanelVisible(true);
+  },
+});
+room.apps = [video, youtube, mirror, photos, games, settingsApp];
+gameButton.addEventListener('click', () => {
+  if (games.playing) games.stop();
+  else {
+    room.showApp('games');
+    summonPanel();
+    setPanelVisible(true);
+  }
+  gameButton.blur();
+});
 
 function setPanelVisible(v) {
   if (panel.mesh.visible === v) return;
@@ -352,7 +380,7 @@ panel.builder = (p) => {
   const tr = app.transport;
 
   // tabs
-  const tabW = 208;
+  const tabW = 178;
   const tabH = 88;
   room.apps.forEach((a, i) => {
     p.button(`tab:${a.id}`, M + i * (tabW + 12), 30, tabW, tabH, {
@@ -425,15 +453,18 @@ panel.builder = (p) => {
 // ---------- input wiring ----------
 
 input.onIdleTrigger = () => {
+  if (games.playing) return games.ride.collect();
   if (panel.mesh.visible) return;
   summonPanel();
   setPanelVisible(true);
 };
 input.onButton = (name) => {
+  if (games.playing) return name === 'a' ? games.pause() : games.stop();
   if (name === 'a') room.active?.transport?.toggle();
   else if (name === 'b') togglePanel();
 };
 input.onStick = (dir) => {
+  if (games.playing) return;
   if (dir === 'left') turn(SNAP_TURN);
   else if (dir === 'right') turn(-SNAP_TURN);
   else setVolume(room.settings.volume + (dir === 'up' ? 0.05 : -0.05));
@@ -443,6 +474,15 @@ env.living.onRemote = () => room.active?.transport?.toggle();
 // Keys are matched by position (e.code), so they work in any keyboard layout.
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (games.playing) {
+    if (!e.repeat) {
+      if (e.code === 'Escape') games.stop();
+      if (e.code === 'KeyP') games.pause();
+      if (e.code === 'Space') games.ride.collect();
+    }
+    if (e.code === 'Space') e.preventDefault();
+    return;
+  }
   keys.add(e.code);
   if (e.code === 'Space') room.active?.transport?.toggle();
   else if (e.code === 'ArrowLeft') seekBy(-10);
@@ -563,6 +603,7 @@ vrBtn.addEventListener('click', async () => {
 });
 
 renderer.xr.addEventListener('sessionstart', () => {
+  games.stop();
   camera.layers.disable(1); // each eye now gets its own layer from the XR cameras
   recenterIn = 10; // wait for real head poses
   vrBtn.textContent = 'Выйти из VR';
@@ -572,6 +613,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 renderer.xr.addEventListener('sessionend', () => {
+  games.stop();
   camera.layers.enable(1);
   camera.position.set(0, DESKTOP_EYE, 0);
   camera.fov = DESKTOP_FOV;
@@ -608,6 +650,15 @@ renderer.setAnimationLoop((t) => {
   const dt = Math.min(0.1, (t - last) / 1000);
   last = t;
 
+  if (games.playing) {
+    if (games.ride.update(Math.max(0, dt))) games.stop(true);
+    else {
+      games.ride.car.updateMatrixWorld(true);
+      input.update(t);
+      if (games.playing) renderer.render(games.ride.scene, camera);
+      return;
+    }
+  }
   if (recenterIn > 0 && --recenterIn === 0) room.recenter();
 
   walk(dt);
