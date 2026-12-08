@@ -124,10 +124,8 @@ export class MediaScreen {
     this._idleTexture.colorSpace = THREE.SRGBColorSpace;
     this._idleStamp = '';
 
-    this._probe = document.createElement('canvas');
-    this._probe.width = this._probe.height = 8;
-    this._probeCtx = this._probe.getContext('2d', { willReadFrequently: true });
-    this._probeAt = 0;
+    this._probeAt = -Infinity;
+    this._probePending = false;
     this._glowTarget = new THREE.Color(0x223355);
     this._camPos = new THREE.Vector3();
 
@@ -148,6 +146,7 @@ export class MediaScreen {
 
   clear() {
     this.media = null;
+    this._glowTarget.set(0x223355);
     this.rebuild();
     this.onMediaChange?.();
   }
@@ -264,37 +263,83 @@ export class MediaScreen {
     this._idleTexture.needsUpdate = true;
   }
 
-  _probeColor(now) {
-    if (now - this._probeAt < 220) return;
-    this._probeAt = now;
-    const img = this.media?.texture.image;
-    let ok = false;
-    if (img && (img.readyState === undefined || img.readyState >= 2)) {
+  async _samplePixels(media) {
+    // Even the snapshot for the backlight can wait until after the XR frame.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (this.media !== media) return null;
+    const image = media.texture.image;
+    if (typeof VideoFrame === 'function' && typeof OffscreenCanvas === 'function' &&
+        typeof Worker === 'function' && this._probeWorker !== null) {
+      let frame;
       try {
-        this._probeCtx.drawImage(img, 0, 0, 8, 8);
-        const d = this._probeCtx.getImageData(0, 0, 8, 8).data;
-        let r = 0, g = 0, b = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          r += d[i];
-          g += d[i + 1];
-          b += d[i + 2];
+        frame = new VideoFrame(image, { timestamp: 0 });
+      } catch (error) {
+        if (error.name === 'SecurityError') return null;
+      }
+      if (frame) {
+        try {
+          const worker = this._probeWorker ??= new Worker(new URL('./screen-tint-worker.js', import.meta.url));
+          return await new Promise((resolve, reject) => {
+            worker.onmessage = (event) => resolve(event.data);
+            worker.onerror = worker.onmessageerror = reject;
+            worker.postMessage(frame, [frame]);
+          });
+        } catch {
+          this._probeWorker?.terminate();
+          this._probeWorker = null;
+        } finally {
+          frame.close();
         }
-        const n = (d.length / 4) * 255;
-        this._glowTarget.setRGB(r / n, g / n, b / n, THREE.SRGBColorSpace);
-        ok = true;
-      } catch {
-        /* cross-origin frame: keep the default tint */
       }
     }
-    if (!ok) this._glowTarget.set(0x223355);
+    // Older browsers can still sample the picture between renders.
+    if (!this._probeCtx) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      this._probeCtx = canvas.getContext('2d', { willReadFrequently: true });
+    }
+    try {
+      this._probeCtx.drawImage(image, 0, 0, 8, 8);
+      return this._probeCtx.getImageData(0, 0, 8, 8).data;
+    } catch {
+      this._probeCtx = null; // A tainted canvas cannot be used for the next source.
+      return null;
+    }
   }
 
-  update(camera, dt, now) {
+  _probeColor(now) {
+    const media = this.media;
+    if (!media || this._probePending || media.probeBlocked || now - this._probeAt < 220) return;
+    const { texture } = media;
+    if (!texture.image || texture.image.readyState < 2 || media.sampledVersion === texture.version) return;
+    this._probeAt = now;
+    this._probePending = true;
+    media.sampledVersion = texture.version;
+    this._samplePixels(media).catch(() => null).then((pixels) => {
+      this._probePending = false;
+      if (this.media !== media) return;
+      if (!pixels) {
+        media.probeBlocked = true;
+        this._glowTarget.set(0x223355);
+        return;
+      }
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        r += pixels[i];
+        g += pixels[i + 1];
+        b += pixels[i + 2];
+      }
+      const n = (pixels.length / 4) * 255;
+      this._glowTarget.setRGB(r / n, g / n, b / n, THREE.SRGBColorSpace);
+    });
+  }
+
+  update(camera, dt, now, lightRoom) {
     if (this.immersive) {
       camera.getWorldPosition(this._camPos);
       this.dome.position.copy(this._camPos);
     } else {
-      this._probeColor(now);
+      if (this.glowOn || lightRoom) this._probeColor(now);
       this.tint.lerp(this._glowTarget, Math.min(1, dt * 4));
       this.glow.material.color.copy(this.tint);
     }

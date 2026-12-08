@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Panel, T, formatTime } from './ui.js';
 import { MediaScreen } from './screen.js';
+import { matchVideoRefresh } from './video-refresh.js';
 import { Environment } from './env.js';
 import { Input } from './input.js';
 import { GamesApp } from './apps/games.js';
@@ -383,7 +384,9 @@ const PACKING = ['auto', 'half', 'full'];
 const PACKING_LABEL = { auto: 'Авто', half: 'Half', full: 'Full' };
 
 let clockText = '';
-const clockNow = () => new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+let panelSecond = -1;
+const clockFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const clockNow = () => clockFormat.format(Date.now());
 
 panel.builder = (p) => {
   const W = p.w;
@@ -445,11 +448,13 @@ panel.builder = (p) => {
     p.button('t:next', M + 360, by, 76, 76, { icon: 'next', disabled: !ready, onClick: () => tr.next() });
 
     const sliding = p.drag?.id === 't:seek';
-    const shown = sliding ? p.dragValue * dur : tr.time;
+    const time = tr.time;
+    const shown = sliding ? p.dragValue * dur : time;
+    panelSecond = Math.floor(time);
     const live = ready && (dur === Infinity || (dur === 0 && tr.playing));
     const label = !ready ? '' : seekable ? `${formatTime(shown)} / ${formatTime(dur)}` : live ? 'Прямой эфир' : '';
     p.text(label, M + 462, fy + 56, { size: 28, color: T.muted, maxW: 250 });
-    p.slider('t:seek', M + 720, fy + 16, 350, 80, seekable ? tr.time / dur : 0, (v, final) => final && tr.seek(v * dur), { disabled: !seekable });
+    p.slider('t:seek', M + 720, fy + 16, 350, 80, seekable ? time / dur : 0, (v, final) => final && tr.seek(v * dur), { disabled: !seekable });
 
     p.icon('volume', M + 1118, fy + 36, 40, T.muted);
     p.slider('t:vol', M + 1180, fy + 16, 220, 80, room.settings.volume, (v) => setVolume(v));
@@ -623,6 +628,7 @@ vrBtn.addEventListener('click', async () => {
 
 renderer.xr.addEventListener('sessionstart', () => {
   games.stop();
+  matchVideoRefresh(renderer.xr.getSession(), video.video);
   camera.layers.disable(1); // each eye now gets its own layer from the XR cameras
   recenterIn = 10; // wait for real head poses
   vrBtn.textContent = 'Выйти из VR';
@@ -690,11 +696,14 @@ renderer.setAnimationLoop((t) => {
       toast = null;
       panel.invalidate();
     }
-    if (panel.mesh.visible && (room.active.transport?.playing || clockNow() !== clockText)) panel.invalidate();
+    if (panel.mesh.visible) {
+      const tr = room.active.transport;
+      if ((tr?.playing && Number.isFinite(tr.duration) && Math.floor(tr.time) !== panelSecond) || clockNow() !== clockText) panel.invalidate();
+    }
   }
 
   env.setHidden(screen.immersive);
-  screen.update(camera, dt, t);
+  screen.update(camera, dt, t, env.inRoom);
   env.update(t, dt);
 
   // Living room mood: the lights go down while something is playing, and the TV lights the room.

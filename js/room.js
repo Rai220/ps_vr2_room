@@ -360,8 +360,11 @@ export class LivingRoom {
 
     // TV stand with a soundbar and a set-top box
     const stand = (this.stand = new THREE.Group());
-    this.standBody = rbox(1, 0.4, 0.42, 0.02, darkWood, 0, 0.26, 0);
-    this.standTop = box(1, 0.02, 0.44, lambert(0x6b4a34), 0, STAND_TOP - 0.01, 0);
+    const topThickness = 0.02;
+    const baseY = 0.06;
+    const bodyHeight = STAND_TOP - topThickness - baseY;
+    this.standBody = rbox(1, bodyHeight, 0.42, 0.02, darkWood, 0, baseY + bodyHeight / 2, 0);
+    this.standTop = box(1, topThickness, 0.44, lambert(0x6b4a34), 0, STAND_TOP - topThickness / 2, 0);
     this.standShadow = shadow(1, 0.8, 0, 0);
     stand.add(this.standBody, this.standTop, this.standShadow, rbox(0.9, 0.06, 0.09, 0.02, metal, 0, STAND_TOP + 0.03, 0.12), rbox(0.26, 0.05, 0.2, 0.015, lambert(0xe9e6e0), 0.62, STAND_TOP + 0.025, 0.04));
     this.standSolid = this.props.solid(0, 0, 0, 0, 0, 0);
